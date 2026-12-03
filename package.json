@@ -1,0 +1,15 @@
+{
+  "name": "ppp-bilibili",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "哔哩哔哩 PPP/HPP 1.0 内容源（仅排行榜/分区，免登录 720P MP4）",
+  "scripts": {
+    "test": "node --test",
+    "smoke": "node scripts/smoke.mjs",
+    "validate": "node scripts/validate-manifest.mjs"
+  },
+  "devDependencies": {
+    "ajv": "^8.17.1"
+  }
+}
