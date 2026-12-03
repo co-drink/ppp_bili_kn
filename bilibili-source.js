@@ -6,6 +6,13 @@
  * - 详情：x/web-interface/view（BV 号 → 标题/封面/UP 主/分 P）；
  * - 播放：x/player/playurl，fnval=0 取单条 mp4（免登录最高 720P）。
  *
+ * 风控对策（-352）：
+ * - ranking/v2 对「根路径 Referer（https://www.bilibili.com/）」一律判为风控，
+ *   故榜单请求改带分区榜单页 Referer（实测放行）；
+ * - 分区之间**串行**拉取并留 160ms 间隔，绝不并发打同一接口；
+ * - 单分区命中风控退避 400ms 重试 1 次，仍失败只跳过该分区；
+ * - 榜单列表按 rid 走 hg.storage 缓存（TTL 600s，只存条目快照，绝不存播放地址）。
+ *
  * 明确不实现：搜索（search/type 返回 412 反爬）、评论、登录态。
  * 播放地址由 CDN 签名、约 1–2 小时过期，本插件从不缓存地址，每次现取。
  */
@@ -27,11 +34,22 @@ export const meta = {
 };
 
 const API = 'https://api.bilibili.com';
+const UA =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const PLAY_HEADERS = {
   Referer: 'https://www.bilibili.com/',
-  'User-Agent':
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  'User-Agent': UA,
 };
+
+/**
+ * 榜单专用头：实测 ranking/v2 收到「根路径 Referer」必回 -352（风控），
+ * 而带分区榜单页 Referer（或不带 Referer）恒为 code=0；详情/播放接口两种都放行。
+ * 注意：宿主会把 meta.defaultHeaders 合并在下层，这里必须显式覆盖 Referer 才能生效。
+ */
+const rankingHeaders = section => ({
+  Referer: `https://www.bilibili.com/ranking/all/${section.rid}/0/1`,
+  'User-Agent': UA,
+});
 
 /** 排行榜分区（rid 来自哔哩哔哩分区编号）。 */
 const SECTIONS = [
@@ -52,10 +70,21 @@ const SECTIONS = [
   { id: 'sports', rid: 234, label: '运动' },
 ];
 
-const HOME_SECTION_IDS = ['all', 'douga', 'music', 'game', 'ent', 'knowledge'];
+/** 首页分区收敛为 4 组：串行 + 间隔下总时长可稳稳落在 home 预算（8s）内。 */
+const HOME_SECTION_IDS = ['all', 'douga', 'music', 'game'];
 const SECTION_ITEM_LIMIT = 20;
 const RANKING_LIMIT = 100;
 const SORTS = [{ id: 'all', label: '排行' }];
+
+/** 分区之间的串行间隔（120–200ms 区间取中值），避免并发触发风控。 */
+const SECTION_GAP_MS = 160;
+/** -352 风控退避（300–500ms 区间取中值），仅重试一次。 */
+const RATE_LIMIT_BACKOFF_MS = 400;
+/** 单次请求至少要留出的预算，剩余不足就停止继续拉分区。 */
+const MIN_REQUEST_BUDGET_MS = 2500;
+/** 榜单列表缓存：key 按 rid，TTL 600 秒；只存条目快照（不含任何播放地址）。 */
+const RANKING_CACHE_KEY = 'bilibili:ranking:v2:';
+const RANKING_CACHE_TTL_SEC = 600;
 
 const QUALITY_LABEL = {
   16: '360P',
@@ -99,6 +128,17 @@ export default hg => {
 
   const isControlError = error => !!error && (error.code === 'CANCELLED' || error.code === 'TIMEOUT');
 
+  /** -352 / 412 / 429 都归为风控限流。 */
+  const isRateLimited = error => !!error && error.code === 'RATE_LIMITED';
+
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  /** 距离 ctx.deadline 还剩多少毫秒；没有 deadline 视为无限。 */
+  const remainingMs = ctx => {
+    if (!ctx || ctx.deadline === null || ctx.deadline === undefined) return Number.POSITIVE_INFINITY;
+    return ctx.deadline - Date.now();
+  };
+
   const httpError = status => {
     if (status === 401 || status === 403) return new hg.PluginError('AUTH_REQUIRED', '哔哩哔哩拒绝访问（可能需要登录）');
     if (status === 404) return new hg.PluginError('NOT_FOUND', '内容不存在');
@@ -110,17 +150,21 @@ export default hg => {
     const text = str(message) || '哔哩哔哩接口返回失败';
     if (code === -404) return new hg.PluginError('NOT_FOUND', text);
     if (code === -403 || code === -10403) return new hg.PluginError('AUTH_REQUIRED', text);
+    // -352 = 哔哩哔哩风控校验失败（无 buvid3 / 请求特征异常），属限流而非上游改版。
+    if (code === -352) {
+      return new hg.PluginError('RATE_LIMITED', `哔哩哔哩风控校验失败（-352）：${text}，请稍后重试`);
+    }
     return new hg.PluginError('UPSTREAM_CHANGED', text);
   };
 
   /** 统一请求：宿主 http.fetch + 默认头 + 预算 + 取消信号；业务码非 0 一律抛 PluginError。 */
-  async function apiGet(ctx, path, query, maximum = 15000) {
+  async function apiGet(ctx, path, query, maximum = 15000, headers = PLAY_HEADERS) {
     let response;
     try {
       response = await hg.http.fetch({
         url: API + path,
         query,
-        headers: PLAY_HEADERS,
+        headers,
         responseType: 'json',
         timeoutMs: timeoutMs(ctx, maximum),
         signal: ctx.signal,
@@ -195,8 +239,15 @@ export default hg => {
     return { rid: section.rid, type: 'all' };
   }
 
-  async function rankingItems(ctx, section, limit) {
-    const data = await apiGet(ctx, '/x/web-interface/ranking/v2', rankingParams(section), 12000);
+  /** 真正打 ranking/v2：全量拉回条目快照（调用方按 limit 截断）。 */
+  async function fetchRanking(ctx, section) {
+    const data = await apiGet(
+      ctx,
+      '/x/web-interface/ranking/v2',
+      rankingParams(section),
+      12000,
+      rankingHeaders(section),
+    );
     if (!data || !Array.isArray(data.list)) {
       throw new hg.PluginError('UPSTREAM_CHANGED', '哔哩哔哩排行榜结构已变化');
     }
@@ -205,42 +256,101 @@ export default hg => {
       const item = itemOf(entry);
       if (!item) continue;
       items.push(item);
-      if (items.length >= limit) break;
     }
     return items;
+  }
+
+  /* ───────── 榜单：缓存 + 风控退避（三个能力共用的唯一入口） ───────── */
+
+  const cacheReady = () =>
+    !!hg.storage && typeof hg.storage.get === 'function' && typeof hg.storage.set === 'function';
+
+  /** 读榜单缓存：命中返回条目快照数组，未命中 / 异常一律 null（缓存只做优化，不改变结果）。 */
+  async function cacheRead(key) {
+    if (!cacheReady()) return null;
+    try {
+      const value = await hg.storage.get(key);
+      return Array.isArray(value) && value.length ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function cacheWrite(key, items) {
+    if (!cacheReady()) return;
+    try {
+      await hg.storage.set(key, items, { ttlSec: RANKING_CACHE_TTL_SEC });
+    } catch {
+      /* 缓存写失败不影响本次结果 */
+    }
+  }
+
+  /**
+   * 单分区榜单的唯一入口：home.getSections / home.listSection / catalog.list 共用。
+   * - 命中 hg.storage 缓存（key 按 rid，TTL 600s）→ 不发任何请求；
+   * - 未命中 → 串行安全地请求，命中 -352 风控则退避 400ms 重试 1 次；
+   * - 重试仍失败 → 错误原样上抛，由调用方决定跳过（首页）还是报错（列表）。
+   * 只缓存条目列表快照，播放地址永不出现在缓存里。
+   */
+  async function loadRanking(ctx, section, limit) {
+    const key = `${RANKING_CACHE_KEY}${section.rid}`;
+    const cached = await cacheRead(key);
+    if (cached) return { items: cached.slice(0, limit), fetched: false };
+
+    let items;
+    try {
+      items = await fetchRanking(ctx, section);
+    } catch (error) {
+      if (!isRateLimited(error)) throw error;
+      if (remainingMs(ctx) < RATE_LIMIT_BACKOFF_MS + MIN_REQUEST_BUDGET_MS) throw error;
+      console.warn(`[bilibili] 分区 ${section.label} 触发风控（-352），${RATE_LIMIT_BACKOFF_MS}ms 后重试一次`);
+      await sleep(RATE_LIMIT_BACKOFF_MS);
+      items = await fetchRanking(ctx, section);
+    }
+    await cacheWrite(key, items);
+    return { items: items.slice(0, limit), fetched: true };
   }
 
   /* ───────── 能力：home ───────── */
 
   async function getSections(params, ctx) {
     const sections = SECTIONS.filter(section => HOME_SECTION_IDS.includes(section.id));
-    const results = await Promise.allSettled(
-      sections.map(section => rankingItems(ctx, section, SECTION_ITEM_LIMIT)),
-    );
-
-    const stopped = results.find(r => r.status === 'rejected' && isControlError(r.reason));
-    if (stopped) throw stopped.reason;
-
     const out = [];
-    results.forEach((result, index) => {
+    let failure = null;
+
+    // 串行拉分区：一次只打一个 ranking/v2，分区之间留间隔，绝不并发打同一接口。
+    for (let index = 0; index < sections.length; index += 1) {
       const section = sections[index];
-      if (result.status === 'fulfilled' && result.value.length) {
-        out.push({
-          id: section.id,
-          title: section.label,
-          layout: 'row',
-          items: result.value,
-          more: true,
-        });
-      } else if (result.status === 'rejected') {
-        console.warn(`[bilibili] 分区 ${section.label} 加载失败：`, (result.reason && result.reason.message) || result.reason);
+      // 剩余预算不够再走「间隔 + 一次请求」就停手，总时长留在 deadline 内。
+      if (remainingMs(ctx) < SECTION_GAP_MS + MIN_REQUEST_BUDGET_MS) break;
+      if (index > 0) await sleep(SECTION_GAP_MS);
+
+      try {
+        const { items } = await loadRanking(ctx, section, SECTION_ITEM_LIMIT);
+        if (items.length) {
+          out.push({
+            id: section.id,
+            title: section.label,
+            layout: 'row',
+            items,
+            more: true,
+          });
+        }
+      } catch (error) {
+        if (isControlError(error)) throw error;
+        failure = failure || error;
+        console.warn(
+          `[bilibili] 分区 ${section.label} 加载失败：`,
+          `${error.code || ''} ${error.message || error}`.trim(),
+        );
       }
-    });
+    }
 
     if (!out.length) {
-      const failure = results.find(r => r.status === 'rejected');
-      if (failure && isControlError(failure.reason)) throw failure.reason;
-      throw new hg.PluginError('UPSTREAM_CHANGED', '哔哩哔哩首页数据不可用');
+      // 全部分区失败：按首个真实原因上抛（-352 → RATE_LIMITED，不再笼统报 UPSTREAM_CHANGED）。
+      if (failure) throw failure;
+      // 一个都没跑到（预算耗尽）：如实报超时，而不是谎称上游改版。
+      throw new hg.PluginError('TIMEOUT', '哔哩哔哩首页分区加载剩余预算不足');
     }
     return { items: out, next: null };
   }
@@ -249,7 +359,7 @@ export default hg => {
     const sectionId = str(params && params.sectionId);
     const section = SECTIONS.find(s => s.id === sectionId);
     if (!section) throw new hg.PluginError('NOT_FOUND', '未知分区');
-    const items = await rankingItems(ctx, section, RANKING_LIMIT);
+    const { items } = await loadRanking(ctx, section, RANKING_LIMIT);
     return { items, next: null };
   }
 
@@ -266,7 +376,7 @@ export default hg => {
     const categoryId = str(params && params.categoryId) || 'all';
     const section = SECTIONS.find(s => s.id === categoryId);
     if (!section) throw new hg.PluginError('NOT_FOUND', '未知分类');
-    const items = await rankingItems(ctx, section, RANKING_LIMIT);
+    const { items } = await loadRanking(ctx, section, RANKING_LIMIT);
     return { items, next: null, total: items.length };
   }
 

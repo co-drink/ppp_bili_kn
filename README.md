@@ -33,7 +33,7 @@ https://cdn.jsdelivr.net/gh/co-drink/ppp_bilibili@main/bilibili-source.js
 
 | 能力 | 方法 | 行为 |
 | --- | --- | --- |
-| `home` | `getSections` | 并发请求 6 个分区（全站/动画/音乐/游戏/娱乐/知识）的 `ranking/v2`，每区 20 条；单区失败只跳过该区 |
+| `home` | `getSections` | **串行**请求 4 个分区（全站/动画/音乐/游戏）的 `ranking/v2`，分区间隔 160ms，每区 20 条；单区 `-352` 风控退避 400ms 重试 1 次，仍失败只跳过该区 |
 | `home` | `listSection` | 返回指定分区完整榜单（100 条，`next: null`） |
 | `catalog` | `getCategories` | **同步**返回 15 个分区的裸数组，每项 `sorts: [{id:'all', label:'排行'}]` |
 | `catalog` | `list` | 返回该分区榜单 `{items, next:null, total}` |
@@ -73,7 +73,9 @@ https://cdn.jsdelivr.net/gh/co-drink/ppp_bilibili@main/bilibili-source.js
 - **必须带 Referer**：CDN 校验 `Referer: https://www.bilibili.com/` 与浏览器 UA。插件在 `meta.defaultHeaders` 和每条 stream 的 `headers` 中都显式带上；宿主/播放器忽略 stream headers 时可能 403。
 - **av 号不支持**：`media.getDetail` / `resolvePlayback` 只接受 BV 号，`av<数字>` 返回 `INVALID_ARGUMENT`。
 - **多段 MP4 不支持**：极少数视频的 `durl` 被拆成多段，需要拼接才能完整播放；插件明确返回 `UPSTREAM_CHANGED`，不会只播第一段。
-- **反爬**：上游可能对高频请求返回 412/429，插件映射为 `RATE_LIMITED`。请勿高频轮询。
+- **反爬**：上游可能对高频请求返回 412/429，插件映射为 `RATE_LIMITED`；`ranking/v2` 的 `-352`（风控校验失败）同样映射为 `RATE_LIMITED`，消息提示风控。请勿高频轮询。
+- **`-352` 风控对策**：实测 `ranking/v2` 收到**根路径 Referer**（`https://www.bilibili.com/`）必回 `-352`，与并发无关；榜单请求因此改带分区榜单页 Referer（`https://www.bilibili.com/ranking/all/<rid>/0/1`），详情/播放接口仍用原 Referer。另外分区间隔 160ms 串行拉取、`-352` 退避 400ms 只重试一次。
+- **榜单缓存**：`ranking/v2` 结果按 rid 写入 `hg.storage`，TTL 600 秒；命中即不再发请求。缓存里只有条目列表快照，**绝不缓存播放地址**。
 - 封面字段上游常为 `http://`，插件统一升级为 `https://`，以通过 PPP 的 HTTPS 出口策略。
 
 ## 本地验证
@@ -82,8 +84,11 @@ https://cdn.jsdelivr.net/gh/co-drink/ppp_bilibili@main/bilibili-source.js
 npm install
 node --test                     # mock 宿主 + fixtures，全离线
 node scripts/smoke.mjs          # 真实请求 bilibili：view → playurl → Range 206
+node scripts/e2e-runtime.mjs    # 真实 PppRuntime：preview → import → home → detail → playback
 node scripts/validate-manifest.mjs   # ajv 校验 manifest（默认读 ../ppp/docs/schemas/...）
 ```
+
+`scripts/e2e-runtime.mjs` 用 `new PppRuntime({ fetchImpl, isolation: 'none' })` 加载本插件：`fetchImpl` 只拦清单与插件两个 URL，其余全部透传真实 `fetch`，因此 home/detail/playback 打的都是 `api.bilibili.com` 的真实接口（home 必须返回 ≥1 个分区才算通过）。
 
 `fixtures/` 保存了写测试时的真实接口快照（`view.json`、`playurl-mp4.json`、`ranking.json`），只用于离线断言；smoke 不读取 fixture，必须真实联网。
 
