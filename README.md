@@ -9,22 +9,26 @@
 
 ## 订阅
 
-清单地址（仓库建好后生效）：
+分发策略：**主地址是 jsDelivr，GitHub raw 只作镜像**。`manifest.json` 顶层的 `mirrors` 字段登记 raw 镜像（仅 1 条，绝对 https URL，同一份文档的等价内容）。
+
+**主地址（jsDelivr）—— `ppp://` 深链只使用主地址：**
+
+清单：
 
 ```
 https://cdn.jsdelivr.net/gh/co-drink/ppp_bilibili@main/manifest.json
 ```
 
-备用（raw，CDN 缓存未刷新时可用）：
-
-```
-https://raw.githubusercontent.com/co-drink/ppp_bilibili/main/manifest.json
-```
-
-插件模块地址（清单里的 `url` 是相对路径，会按清单最终 URL 解析；也可直接引用）：
+插件模块（清单里的 `url` 是相对路径，会按清单最终 URL 解析；也可直接引用）：
 
 ```
 https://cdn.jsdelivr.net/gh/co-drink/ppp_bilibili@main/bilibili-source.js
+```
+
+**镜像（raw，仅作回退）—— CDN 缓存未刷新或 jsDelivr 不可达时才用，`ppp://` 深链不使用：**
+
+```
+https://raw.githubusercontent.com/co-drink/ppp_bilibili/main/manifest.json
 ```
 
 > 用户源导入后默认不参与调度，需要在客户端中显式启用（PPP §2.4 / §7.2）。Android 本地导入请直接选择 `bilibili-source.js`。
@@ -73,8 +77,18 @@ https://cdn.jsdelivr.net/gh/co-drink/ppp_bilibili@main/bilibili-source.js
 - **必须带 Referer**：CDN 校验 `Referer: https://www.bilibili.com/` 与浏览器 UA。插件在 `meta.defaultHeaders` 和每条 stream 的 `headers` 中都显式带上；宿主/播放器忽略 stream headers 时可能 403。
 - **av 号不支持**：`media.getDetail` / `resolvePlayback` 只接受 BV 号，`av<数字>` 返回 `INVALID_ARGUMENT`。
 - **多段 MP4 不支持**：极少数视频的 `durl` 被拆成多段，需要拼接才能完整播放；插件明确返回 `UPSTREAM_CHANGED`，不会只播第一段。
-- **反爬**：上游可能对高频请求返回 412/429，插件映射为 `RATE_LIMITED`；`ranking/v2` 的 `-352`（风控校验失败）同样映射为 `RATE_LIMITED`，消息提示风控。请勿高频轮询。
-- **`-352` 风控对策**：实测 `ranking/v2` 收到**根路径 Referer**（`https://www.bilibili.com/`）必回 `-352`，与并发无关；榜单请求因此改带分区榜单页 Referer（`https://www.bilibili.com/ranking/all/<rid>/0/1`），详情/播放接口仍用原 Referer。另外分区间隔 160ms 串行拉取、`-352` 退避 400ms 只重试一次。
+- **反爬**：上游可能对高频请求返回 412/429，插件映射为 `RATE_LIMITED`；`ranking/v2` 的 `-352`（风控校验失败，实测为**缺 `User-Agent`**）同样映射为 `RATE_LIMITED`，消息提示风控。请勿高频轮询。
+- **`-352` 真正根因（实测逐变体，推翻上一版「根路径 Referer 必触发」的结论）**：同一时间窗口内对 `ranking/v2` 逐变体实测——
+  | 变体 | 结果 |
+  | --- | --- |
+  | 无 UA | `{"code":-352}` |
+  | 只有 UA | `code 0` OK |
+  | UA + `Referer: https://www.bilibili.com/` | `code 0` OK |
+  | UA + `Referer: .../ranking/all/0/0/1` | `code 0` OK |
+  | UA + `Origin: http://localhost:5173` + `Referer: http://localhost:5173/` | **HTML 反爬页（不是 JSON）** |
+
+  ⇒ 真实规律：**缺 `User-Agent` → `-352`；带非 bilibili 的 `Origin` → 返回 HTML 反爬页**。根路径 Referer **无害、不是风控触发点**；榜单页 Referer 继续保留但**不是修复点**，只是覆盖掉客户端自动带来的外站 Referer。仍保留的对策是限流兜底：分区间隔 160ms 串行、`-352` 退避 400ms 只重试一次。
+- **浏览器内核客户端的两个硬限制（所以浏览器必须经同源代理）**：① `fetch` 的 forbidden header 名单，页面脚本**无法**设置 `Referer` / `User-Agent`；② 跨源 `fetch` 会**自动**带 `Origin`，带外站 Origin 请求 `api.bilibili.com` 只会拿到 HTML 反爬页 ⇒ **必须经代理**由服务端转发（demo 的 `/ppp-proxy` 中间件转发前删掉 `origin`，并补上浏览器 UA / bilibili Referer）。原生壳（Tauri/Rust 等）没有这两条限制，可直连。
 - **榜单缓存**：`ranking/v2` 结果按 rid 写入 `hg.storage`，TTL 600 秒；命中即不再发请求。缓存里只有条目列表快照，**绝不缓存播放地址**。
 - 封面字段上游常为 `http://`，插件统一升级为 `https://`，以通过 PPP 的 HTTPS 出口策略。
 
