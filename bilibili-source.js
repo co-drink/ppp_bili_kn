@@ -6,12 +6,20 @@
  * - 详情：x/web-interface/view（BV 号 → 标题/封面/UP 主/分 P）；
  * - 播放：x/player/playurl，fnval=0 取单条 mp4（免登录最高 720P）。
  *
- * 风控对策（-352）：
- * - ranking/v2 对「根路径 Referer（https://www.bilibili.com/）」一律判为风控，
- *   故榜单请求改带分区榜单页 Referer（实测放行）；
+ * 风控（-352）真正根因 —— 实测逐变体（同时间窗口）：
+ *   无 UA → {"code":-352}；只有 UA → code 0；UA + 根路径 Referer → code 0；
+ *   UA + 榜单页 Referer → code 0；
+ *   UA + Origin: http://localhost:5173 + localhost Referer → HTML 反爬页（不是 JSON）。
+ * ⇒ **缺 User-Agent 才回 -352；带非 bilibili 的 Origin 返回 HTML 反爬页。**
+ *   根路径 Referer 无害、不是风控触发点；榜单页 Referer 保留但不是修复点。
+ * 另外：
  * - 分区之间**串行**拉取并留 160ms 间隔，绝不并发打同一接口；
  * - 单分区命中风控退避 400ms 重试 1 次，仍失败只跳过该分区；
  * - 榜单列表按 rid 走 hg.storage 缓存（TTL 600s，只存条目快照，绝不存播放地址）。
+ *
+ * 浏览器内核客户端的两个硬限制（所以浏览器必须走同源代理）：
+ * ① fetch 的 forbidden header 名单：页面无法设置 Referer / User-Agent；
+ * ② 跨源 fetch 自动带 Origin，带外站 Origin 会拿到 HTML 反爬页 ⇒ 必须经代理转发。
  *
  * 明确不实现：搜索（search/type 返回 412 反爬）、评论、登录态。
  * 播放地址由 CDN 签名、约 1–2 小时过期，本插件从不缓存地址，每次现取。
@@ -42,9 +50,11 @@ const PLAY_HEADERS = {
 };
 
 /**
- * 榜单专用头：实测 ranking/v2 收到「根路径 Referer」必回 -352（风控），
- * 而带分区榜单页 Referer（或不带 Referer）恒为 code=0；详情/播放接口两种都放行。
- * 注意：宿主会把 meta.defaultHeaders 合并在下层，这里必须显式覆盖 Referer 才能生效。
+ * 榜单头：**根路径 Referer 并不触发 -352**（实测 code 0；真正回 -352 的是缺 UA，
+ * 带外站 Origin 则回 HTML 反爬页）。这里继续带分区榜单页 Referer 只是沿用无害写法、
+ * 覆盖掉客户端自动带来的外站 Referer —— **不是修复点**。
+ * 注意：宿主会把 meta.defaultHeaders 合并在下层，这里显式覆盖 Referer 才能生效；
+ * `User-Agent` 由页面/内核提供（forbidden header，页面脚本改不了），缺失即 -352。
  */
 const rankingHeaders = section => ({
   Referer: `https://www.bilibili.com/ranking/all/${section.rid}/0/1`,
