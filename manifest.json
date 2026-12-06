@@ -2,6 +2,9 @@
   "name": "哔哩哔哩 PPP 源",
   "description": "哔哩哔哩排行榜/分区内容源（HPP 1.0）。免登录浏览全站与分区排行、视频详情与分 P，播放单条 MP4（最高 720P）。不提供搜索；播放地址带签名、约 1–2 小时过期，由插件每次现取，且请求必须携带 Referer。",
   "pppVersion": "0.2",
+  "meta": {
+    "mature": false
+  },
   "mirrors": [
     "https://raw.githubusercontent.com/co-drink/ppp_bilibili/main/manifest.json"
   ],
