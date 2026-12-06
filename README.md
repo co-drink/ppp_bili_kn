@@ -1,10 +1,10 @@
 # ppp_bilibili
 
-哔哩哔哩（bilibili）的 **PPP / HPP 1.0 内容源**单文件插件：排行榜与分区浏览、视频详情、免登录 720P MP4 播放。
+哔哩哔哩（bilibili）的 **PPP 插件源（HPP 架构衍生，`protocol: ppp`）**单文件插件：排行榜与分区浏览、视频详情、免登录 720P MP4 播放。
 
 - 插件：`bilibili-source.js`（单文件 ES 模块，零 `import`）
 - 清单：`manifest.json`
-- 协议：PPP 规范 v0.2（"../ppp" 主仓的 `docs/PPP.spec.md`）/ HPP 1.0
+- 协议：PPP 规范 v0.2（"../ppp" 主仓的 `docs/PPP.spec.md`）/ `protocol: ppp`（PPP 原生模式，HPP 架构衍生，**仍需 HPP host API**）
 - 不需要登录、不需要 Cookie、不读取 SESSDATA；**不提供搜索**（上游 `search/type` 对免登录请求返回 412 反爬）。
 
 ## 订阅

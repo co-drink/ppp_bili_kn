@@ -15,7 +15,7 @@
       "version": "1.0.0",
       "description": "排行榜/分区浏览、视频详情、720P MP4 播放；免登录、无 Cookie、无搜索。",
       "url": "bilibili-source.js",
-      "protocol": "hpp",
+      "protocol": "ppp",
       "contentType": "vod",
       "priority": 50,
       "viewTtlSec": 300
