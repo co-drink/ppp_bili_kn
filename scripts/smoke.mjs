@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 
 const API = 'https://api.bilibili.com';
-const BVID = process.env.BILI_BVID || 'BV1GJ411x7h7';
+const BVID = process.env.BILI_BVID || 'BV1soZJYUEKd';
 const HEADERS = {
   Referer: 'https://www.bilibili.com/',
   'User-Agent':

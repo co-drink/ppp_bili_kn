@@ -114,8 +114,8 @@ const isPluginError = (code) => (error) => {
 };
 
 test('meta 与工厂：只返回 home / catalog / media 三个能力对象', () => {
-  assert.equal(module_.meta.id, 'bilibili.vod');
-  assert.equal(module_.meta.name, '哔哩哔哩');
+  assert.equal(module_.meta.id, 'bilibili.kn');
+  assert.equal(module_.meta.name, '哔哩哔哩·知识');
   assert.equal(module_.meta.version, '1.0.0');
   assert.equal(module_.meta.protocol, 1);
   assert.equal(module_.meta.kind, 'source');
@@ -145,10 +145,9 @@ test('catalog.getCategories 同步返回裸数组（不是 Promise、不用 item
   const categories = catalog.getCategories({}, ctx);
   assert.ok(Array.isArray(categories), '必须是裸数组');
   assert.equal(typeof categories.then, 'undefined', '必须同步返回');
-  assert.ok(categories.length >= 10);
+  assert.equal(categories.length, 1, '单分区源只应有 1 个分类');
   const ids = categories.map(c => c.id);
-  assert.ok(ids.includes('all'));
-  assert.ok(ids.includes('music'));
+  assert.ok(ids.includes('all'), "缺省 categoryId 'all' 必须是真实存在的分类");
   for (const category of categories) {
     assert.equal(typeof category.label, 'string');
     assert.deepEqual(category.sorts, [{ id: 'all', label: '排行' }]);
@@ -169,15 +168,12 @@ test('home.getSections 串行拉分区：请求时间戳不重叠、在途并发
   const elapsed = Date.now() - started;
 
   assert.equal(result.next, null);
-  assert.equal(result.items.length, 4, `首页应有 4 个分区，实际 ${result.items.length}`);
-  assert.deepEqual(
-    result.items.map(s => s.id),
-    ['all', 'douga', 'music', 'game'],
-  );
+  assert.equal(result.items.length, 1, `首页应只有知识区 1 个分区，实际 ${result.items.length}`);
+  assert.deepEqual(result.items.map(s => s.id), ['all']);
 
   const ranking = rankingCallsOf(calls);
-  assert.equal(ranking.length, 4, `应串行请求 4 个分区，实际 ${ranking.length}`);
-  assert.deepEqual(ranking.map(c => Number(c.query.rid)), [0, 1, 3, 4]);
+  assert.equal(ranking.length, 1, `应只请求知识区 1 次，实际 ${ranking.length}`);
+  assert.deepEqual(ranking.map(c => Number(c.query.rid)), [36]);
   assert.ok(ranking.every(c => c.query.type === 'all'));
   assert.ok(ranking.every(c => c.headers.Referer === 'https://www.bilibili.com/ranking/all/0/0/1'
     || c.headers.Referer.startsWith('https://www.bilibili.com/ranking/all/')));
@@ -197,7 +193,7 @@ test('home.getSections 串行拉分区：请求时间戳不重叠、在途并发
     assert.ok(gap >= 120, `分区间隔应 ≥120ms，实际 ${gap}ms`);
     assert.ok(gap <= 600, `分区间隔不应过长，实际 ${gap}ms`);
   }
-  assert.ok(elapsed >= 3 * 120, `串行 + 间隔应耗时 ≥360ms，实际 ${elapsed}ms`);
+  // 单分区：没有分区间隔可断言。
   assert.ok(elapsed < 8000, `必须落在 home 8s 预算内，实际 ${elapsed}ms`);
 
   for (const section of result.items) {
@@ -212,31 +208,26 @@ test('home.getSections 串行拉分区：请求时间戳不重叠、在途并发
       assert.ok(item.title.length > 0);
     }
   }
-  console.log(`PASS  home 串行 4 分区 · 峰值并发 ${state.maxInflight} · 间隔≥120ms · ${elapsed}ms`);
+  console.log(`PASS  home 知识区单分区 · 峰值并发 ${state.maxInflight} · ${elapsed}ms`);
 });
 
-test('home 单个分区失败不拖垮整体（500 不重试，只跳过该分区）', async () => {
+test('home 单分区失败按真实原因上抛（500 不重试）', async () => {
   const { hg, calls } = makeHost({
-    handler: req => {
-      if (req.url.includes('/ranking/v2') && Number(req.query.rid) === 3) {
-        return { status: 500 };
-      }
-      return undefined;
-    },
+    handler: req => (req.url.includes('/ranking/v2') ? { status: 500 } : undefined),
   });
-  const result = await module_.default(hg).home.getSections({}, ctx);
-  assert.ok(result.items.length >= 3, `应保留其余分区，实际 ${result.items.length}`);
-  assert.ok(result.items.every(s => s.id !== 'music'), '音乐分区应被跳过');
-  const music = rankingCallsOf(calls).filter(c => Number(c.query.rid) === 3);
-  assert.equal(music.length, 1, 'HTTP 500 不属于风控，不应重试');
-  console.log('PASS  home 失败隔离（500 单次、跳过该分区）');
+  await assert.rejects(
+    () => module_.default(hg).home.getSections({}, ctx),
+    isPluginError('UPSTREAM_ERROR'),
+  );
+  assert.equal(rankingCallsOf(calls).length, 1, 'HTTP 500 不属于风控，不应重试');
+  console.log('PASS  home 单分区失败 → UPSTREAM_ERROR 且不重试');
 });
 
 test('分区 -352 风控：退避 300–500ms 重试 1 次后成功', async () => {
   let attempts = 0;
   const { hg, calls } = makeHost({
     handler: req => {
-      if (req.url.includes('/ranking/v2') && Number(req.query.rid) === 4) {
+      if (req.url.includes('/ranking/v2')) {
         attempts += 1;
         if (attempts === 1) return rankFail(-352);
       }
@@ -245,12 +236,12 @@ test('分区 -352 风控：退避 300–500ms 重试 1 次后成功', async () =
   });
   const result = await module_.default(hg).home.getSections({}, ctx);
 
-  const game = rankingCallsOf(calls).filter(c => Number(c.query.rid) === 4);
-  assert.equal(game.length, 2, `首次 -352 后应重试 1 次，实际 ${game.length} 次`);
-  const backoff = game[1].startedAt - game[0].finishedAt;
+  const rank = rankingCallsOf(calls);
+  assert.equal(rank.length, 2, `首次 -352 后应重试 1 次，实际 ${rank.length} 次`);
+  const backoff = rank[1].startedAt - rank[0].finishedAt;
   assert.ok(backoff >= 300 && backoff <= 500, `退避应在 300–500ms，实际 ${backoff}ms`);
-  assert.ok(result.items.some(s => s.id === 'game'), '重试成功后游戏分区必须出现');
-  assert.equal(result.items.length, 4);
+  assert.ok(result.items.some(s => s.id === 'all'), '重试成功后知识分区必须出现');
+  assert.equal(result.items.length, 1);
   console.log(`PASS  -352 退避 ${backoff}ms 重试成功`);
 });
 
@@ -260,21 +251,20 @@ test('分区 -352 风控：重试仍失败则跳过该分区，不拖垮整体',
   console.warn = (...args) => warnings.push(args.join(' '));
   try {
     const { hg, calls } = makeHost({
-      handler: req => (req.url.includes('/ranking/v2') && Number(req.query.rid) === 3
-        ? rankFail(-352)
-        : undefined),
+      handler: req => (req.url.includes('/ranking/v2') ? rankFail(-352) : undefined),
     });
-    const result = await module_.default(hg).home.getSections({}, ctx);
+    await assert.rejects(
+      () => module_.default(hg).home.getSections({}, ctx),
+      isPluginError('RATE_LIMITED'),
+    );
 
-    const music = rankingCallsOf(calls).filter(c => Number(c.query.rid) === 3);
-    assert.equal(music.length, 2, `应恰好重试 1 次（共 2 次请求），实际 ${music.length}`);
-    assert.ok(result.items.every(s => s.id !== 'music'), '重试仍失败 → 跳过音乐分区');
-    assert.equal(result.items.length, 3, `其余 3 个分区应保留，实际 ${result.items.length}`);
+    const rank = rankingCallsOf(calls);
+    assert.equal(rank.length, 2, `应恰好重试 1 次（共 2 次请求），实际 ${rank.length}`);
     assert.ok(
-      warnings.some(w => w.includes('音乐') && w.includes('RATE_LIMITED')),
+      warnings.some(w => w.includes('知识') && w.includes('RATE_LIMITED')),
       `应输出带 RATE_LIMITED 的告警，实际：${JSON.stringify(warnings)}`,
     );
-    console.log('PASS  -352 重试仍失败 → 跳过该分区');
+    console.log('PASS  -352 重试仍失败 → RATE_LIMITED 上抛');
   } finally {
     console.warn = originalWarn;
   }
@@ -293,15 +283,15 @@ test('榜单按 rid 走 hg.storage 缓存：命中不再发请求，且只存列
   assert.equal(rankingCallsOf(calls).length, 1, '第二次应命中缓存，不再发请求');
 
   const home = await api.home.getSections({}, ctx);
-  assert.equal(home.items.length, 4, 'home 也应正常返回 4 个分区');
-  assert.equal(rankingCallsOf(calls).length, 4, 'home 只补拉其余 3 个 rid，已缓存的 rid=0 不重发');
-  assert.equal(rankingCallsOf(calls).filter(c => Number(c.query.rid) === 0).length, 1, 'rid=0 必须命中缓存');
+  assert.equal(home.items.length, 1, 'home 也应正常返回知识区单分区');
+  assert.equal(rankingCallsOf(calls).length, 1, 'home 命中 rid=36 缓存，不重发');
+  assert.equal(rankingCallsOf(calls).filter(c => Number(c.query.rid) === 36).length, 1, 'rid=36 必须命中缓存');
 
   const listSection = await api.home.listSection({ sectionId: 'all' }, ctx);
   assert.equal(listSection.items.length, 100);
-  assert.equal(rankingCallsOf(calls).length, 4, 'listSection 同样命中缓存');
+  assert.equal(rankingCallsOf(calls).length, 1, 'listSection 同样命中缓存');
 
-  // 4 个 rid 全部入库后，整份 home 也应零请求。
+  // 缓存已入库后，整份 home 也应零请求。
   const beforeHome = rankingCallsOf(calls).length;
   await api.home.getSections({}, ctx);
   assert.equal(rankingCallsOf(calls).length, beforeHome, '全命中缓存时 home 应零请求');
@@ -335,12 +325,12 @@ test('-352 映射为 RATE_LIMITED（不再报 UPSTREAM_CHANGED），消息提示
   assert.equal(caught.code, 'RATE_LIMITED', `实际 ${caught.code}：${caught.message}`);
   assert.match(caught.message, /风控/);
   assert.notEqual(caught.code, 'UPSTREAM_CHANGED');
-  assert.equal(rankingCallsOf(calls).length, 8, '4 个分区 ×（首发 + 1 次重试）');
+  assert.equal(rankingCallsOf(calls).length, 2, '知识区 ×（首发 + 1 次重试）');
 
   // catalog.list 同样走 -352 → RATE_LIMITED，且只重试一次。
   const single = makeHost({ handler: req => (req.url.includes('/ranking/v2') ? rankFail(-352) : undefined) });
   await assert.rejects(
-    () => module_.default(single.hg).catalog.list({ categoryId: 'tech' }, ctx),
+    () => module_.default(single.hg).catalog.list({ categoryId: 'all' }, ctx),
     isPluginError('RATE_LIMITED'),
   );
   assert.equal(rankingCallsOf(single.calls).length, 2, '单分区只重试 1 次');
@@ -352,7 +342,7 @@ test('home 不吞 CANCELLED / TIMEOUT', async () => {
   for (const code of ['CANCELLED', 'TIMEOUT']) {
     const { hg } = makeHost({
       handler: req => {
-        if (req.url.includes('/ranking/v2') && Number(req.query.rid) === 3) {
+        if (req.url.includes('/ranking/v2')) {
           throw new hg.PluginError(code, code);
         }
         return undefined;
@@ -366,11 +356,11 @@ test('home 不吞 CANCELLED / TIMEOUT', async () => {
 test('home.listSection 返回分区榜单；未知分区 NOT_FOUND', async () => {
   const { hg, calls } = makeHost();
   const home = module_.default(hg).home;
-  const page = await home.listSection({ sectionId: 'music' }, ctx);
+  const page = await home.listSection({ sectionId: 'all' }, ctx);
   assert.equal(page.next, null);
   assert.equal(page.items.length, rankingFixture.data.list.length);
   assert.equal(page.items[0].id, rankingFixture.data.list[0].bvid);
-  assert.equal(calls[0].query.rid, 3);
+  assert.equal(calls[0].query.rid, 36);
 
   await assert.rejects(() => home.listSection({ sectionId: 'nope' }, ctx), isPluginError('NOT_FOUND'));
   console.log('PASS  listSection 与未知分区');
@@ -379,11 +369,15 @@ test('home.listSection 返回分区榜单；未知分区 NOT_FOUND', async () =>
 test('catalog.list 返回分区榜单与 total；未知分类 NOT_FOUND', async () => {
   const { hg, calls } = makeHost();
   const catalog = module_.default(hg).catalog;
-  const page = await catalog.list({ categoryId: 'tech' }, ctx);
+  const page = await catalog.list({ categoryId: 'all' }, ctx);
   assert.equal(page.next, null);
   assert.equal(page.total, page.items.length);
   assert.equal(page.items.length, 100);
-  assert.equal(calls[0].query.rid, 188);
+  assert.equal(calls[0].query.rid, 36);
+
+  // 宿主会把未传的 categoryId 写死成 'all'；显式不传也必须命中本分区。
+  const implicit = await catalog.list({}, ctx);
+  assert.equal(implicit.items.length, 100);
 
   await assert.rejects(() => catalog.list({ categoryId: 'nope' }, ctx), isPluginError('NOT_FOUND'));
   console.log('PASS  catalog.list 与未知分类');

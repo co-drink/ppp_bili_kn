@@ -1,9 +1,9 @@
 {
-  "name": "ppp-bilibili",
+  "name": "ppp-bili-kn",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "哔哩哔哩 PPP/HPP 1.0 内容源（仅排行榜/分区，免登录 720P MP4）",
+  "description": "哔哩哔哩·知识区 PPP 内容源（单分区 rid=36 + 详情 + 免登录 720P MP4）",
   "scripts": {
     "test": "node --test",
     "smoke": "node scripts/smoke.mjs",

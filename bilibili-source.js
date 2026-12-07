@@ -1,8 +1,9 @@
 /**
- * 哔哩哔哩内容源（HPP 1.0 插件）
+ * 哔哩哔哩·知识 内容源（PPP 插件，单文件、零 import）
  *
+ * 只做知识区（https://www.bilibili.com/c/knowledge，rid=36）单分区，
  * 仅使用哔哩哔哩公开 Web 接口，免登录、无 Cookie：
- * - 首页/分区：x/web-interface/ranking/v2（按 rid 取排行榜，100 条、无分页）；
+ * - 列表：x/web-interface/ranking/v2?rid=36（实测 94 条、无分页）；
  * - 详情：x/web-interface/view（BV 号 → 标题/封面/UP 主/分 P）；
  * - 播放：x/player/playurl，fnval=0 取单条 mp4（免登录最高 720P）。
  *
@@ -26,8 +27,8 @@
  */
 
 export const meta = {
-  id: 'bilibili.vod',
-  name: '哔哩哔哩',
+  id: 'bilibili.kn',
+  name: '哔哩哔哩·知识',
   version: '1.0.0',
   protocol: 1,
   kind: 'source',
@@ -38,7 +39,7 @@ export const meta = {
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
   },
   description:
-    '哔哩哔哩排行榜/分区内容源：免登录浏览排行与视频分 P，播放单条 MP4（最高 720P）。播放地址带时效（约 1–2 小时），由插件每次现取；不提供搜索。',
+    '哔哩哔哩·知识 内容源：知识区单分区（rid=36）榜单 + 视频详情 + 免登录 720P MP4 播放。播放地址带时效（约 1–2 小时），由插件每次现取；不提供搜索。',
 };
 
 const API = 'https://api.bilibili.com';
@@ -61,27 +62,13 @@ const rankingHeaders = section => ({
   'User-Agent': UA,
 });
 
-/** 排行榜分区（rid 来自哔哩哔哩分区编号）。 */
-const SECTIONS = [
-  { id: 'all', rid: 0, label: '全站' },
-  { id: 'douga', rid: 1, label: '动画' },
-  { id: 'music', rid: 3, label: '音乐' },
-  { id: 'game', rid: 4, label: '游戏' },
-  { id: 'ent', rid: 5, label: '娱乐' },
-  { id: 'knowledge', rid: 36, label: '知识' },
-  { id: 'tech', rid: 188, label: '科技' },
-  { id: 'guichu', rid: 119, label: '鬼畜' },
-  { id: 'dance', rid: 129, label: '舞蹈' },
-  { id: 'fashion', rid: 155, label: '时尚' },
-  { id: 'life', rid: 160, label: '生活' },
-  { id: 'food', rid: 211, label: '美食' },
-  { id: 'animal', rid: 217, label: '动物' },
-  { id: 'cinephile', rid: 181, label: '影视' },
-  { id: 'sports', rid: 234, label: '运动' },
-];
+/** 本源只保留知识区一个分区（rid=36，分区名「知识」）。
+ *  单列表源的分区/分类 id 沿用约定值 'all'：宿主会把未传的 categoryId 写死成 'all'，
+ *  这样 catalog.list 缺省分支天然命中本分区（否则反复 NOT_FOUND → 熔断 → UPSTREAM_ERROR·0ms）。 */
+const SECTIONS = [{ id: 'all', rid: 36, label: '知识' }];
 
-/** 首页分区收敛为 4 组：串行 + 间隔下总时长可稳稳落在 home 预算（8s）内。 */
-const HOME_SECTION_IDS = ['all', 'douga', 'music', 'game'];
+/** 首页只挂知识区这一个分区。 */
+const HOME_SECTION_IDS = ['all'];
 const SECTION_ITEM_LIMIT = 20;
 const RANKING_LIMIT = 100;
 const SORTS = [{ id: 'all', label: '排行' }];

@@ -16,8 +16,9 @@ import { PppRuntime } from '/Users/kevin/bistro/ppp/packages/runtime/dist/index.
 const ORIGIN = 'https://ppp-source.test';
 const MANIFEST_URL = `${ORIGIN}/bilibili/manifest.json`;
 const PLUGIN_URL = `${ORIGIN}/bilibili/bilibili-source.js`;
-const BVID = process.env.BILI_BVID || 'BV1GJ411x7h7';
-const CID = process.env.BILI_CID || '137649199';
+// 默认取知识区排行榜首条（实测可播：免登录 720P 单段 MP4）。
+const BVID = process.env.BILI_BVID || 'BV1soZJYUEKd';
+const CID = process.env.BILI_CID || '29165290941';
 
 const manifestText = await readFile(new URL('../manifest.json', import.meta.url), 'utf8');
 const pluginText = await readFile(new URL('../bilibili-source.js', import.meta.url), 'utf8');
@@ -56,7 +57,7 @@ log('PREVIEW', `name=${preview.name} entries=${preview.entries.length} ` +
   `id=${entry.id} version=${entry.version} metaVersion=${entry.metaVersion} ` +
   `protocol=${entry.protocol} activationRequired=${entry.activationRequired} ` +
   `inspectError=${entry.inspectError ?? 'none'}`);
-assert.equal(entry.id, 'bilibili.vod');
+assert.equal(entry.id, 'bilibili.kn');
 assert.equal(entry.versionMismatch, undefined);
 
 // ── 2. import ────────────────────────────────────────────────────────────────

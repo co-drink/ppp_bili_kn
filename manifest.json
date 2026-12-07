@@ -1,19 +1,18 @@
 {
   "name": "哔哩哔哩知识",
-  "description": "哔哩哔哩排行榜/分区内容源（HPP 1.0）。免登录浏览全站与分区排行、视频详情与分 P，播放单条 MP4（最高 720P）。不提供搜索；播放地址带签名、约 1–2 小时过期，由插件每次现取，且请求必须携带 Referer。",
-  "pppVersion": "0.2",
+  "description": "哔哩哔哩知识区（https://www.bilibili.com/c/knowledge，rid=36）单分区内容源：知识区单分区 + 详情 + 免登录 720P MP4。免登录、无 Cookie、无搜索。",
   "meta": {
     "mature": false
   },
   "mirrors": [
-    "https://raw.githubusercontent.com/co-drink/ppp_bilibili/main/manifest.json"
+    "https://raw.githubusercontent.com/co-drink/ppp_bili_kn/main/manifest.json"
   ],
   "plugins": [
     {
-      "id": "bilibili.vod",
-      "name": "哔哩哔哩",
+      "id": "bilibili.kn",
+      "name": "哔哩哔哩·知识",
       "version": "1.0.0",
-      "description": "排行榜/分区浏览、视频详情、720P MP4 播放；免登录、无 Cookie、无搜索。",
+      "description": "知识区单分区 + 详情 + 免登录 720P MP4",
       "url": "bilibili-source.js",
       "protocol": "ppp",
       "contentType": "vod",
