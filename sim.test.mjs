@@ -150,9 +150,19 @@ test('catalog.getCategories 同步返回裸数组（不是 Promise、不用 item
   assert.ok(ids.includes('all'), "缺省 categoryId 'all' 必须是真实存在的分类");
   for (const category of categories) {
     assert.equal(typeof category.label, 'string');
-    assert.deepEqual(category.sorts, [{ id: 'all', label: '排行' }]);
+    assert.deepEqual(category.sorts, [{ id: 'new', label: '排行' }]);
   }
   console.log('PASS  getCategories 同步裸数组 ·', categories.length, '个分区');
+});
+
+test('catalog.list 容忍客户端排序词表（new/hot/name/乱值均不抛）', async () => {
+  for (const sort of ['new', 'hot', 'name', 'garbage']) {
+    const { hg, calls } = makeHost();
+    const page = await module_.default(hg).catalog.list({ categoryId: 'all', sort }, ctx);
+    assert.equal(page.items.length, 100, `sort=${sort} 必须正常出页`);
+    assert.equal(rankingCallsOf(calls).length, 1, `sort=${sort} 应正常请求`);
+  }
+  console.log('PASS  catalog.list 排序词表宽容（new/hot/name/garbage）');
 });
 
 test('home.getSections 串行拉分区：请求时间戳不重叠、在途并发恒为 1', async () => {
