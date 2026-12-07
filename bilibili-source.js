@@ -27,7 +27,7 @@
  */
 
 export const meta = {
-  id: 'bilibili.kn',
+  id: 'kn.bilibili.vod',
   name: '哔哩哔哩·知识',
   version: '1.0.0',
   protocol: 1,

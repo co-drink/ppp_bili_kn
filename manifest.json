@@ -1,5 +1,5 @@
 {
-  "name": "哔哩哔哩知识",
+  "name": "哔哩哔哩·知识",
   "description": "哔哩哔哩知识区（https://www.bilibili.com/c/knowledge，rid=36）单分区内容源：知识区单分区 + 详情 + 免登录 720P MP4。免登录、无 Cookie、无搜索。",
   "meta": {
     "mature": false
@@ -9,7 +9,7 @@
   ],
   "plugins": [
     {
-      "id": "bilibili.kn",
+      "id": "kn.bilibili.vod",
       "name": "哔哩哔哩·知识",
       "version": "1.0.0",
       "description": "知识区单分区 + 详情 + 免登录 720P MP4",

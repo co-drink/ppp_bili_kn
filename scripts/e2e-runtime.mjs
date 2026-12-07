@@ -109,7 +109,7 @@ log('PREVIEW', `name=${preview.name} entries=${preview.entries.length} ` +
   `id=${entry.id} version=${entry.version} metaVersion=${entry.metaVersion} ` +
   `protocol=${entry.protocol} activationRequired=${entry.activationRequired} ` +
   `inspectError=${entry.inspectError ?? 'none'}`);
-assert.equal(entry.id, 'bilibili.kn');
+assert.equal(entry.id, 'kn.bilibili.vod');
 assert.equal(entry.versionMismatch, undefined);
 
 // ── 2. import ────────────────────────────────────────────────────────────────

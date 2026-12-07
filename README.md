@@ -72,7 +72,7 @@ https://cdn.jsdelivr.net/gh/co-drink/ppp_bili_kn@main/manifest.json
 
 | 文件 | 职责 |
 | --- | --- |
-| `manifest.json` | 清单（L1）：`plugins[0].id = bilibili.kn`、`meta.mature:false`、`mirrors` 指向 raw 镜像；**不写 `pppVersion`**。id/version 与插件 `meta` 必须逐字一致 |
+| `manifest.json` | 清单（L1）：`plugins[0].id = kn.bilibili.vod`、`meta.mature:false`、`mirrors` 指向 raw 镜像；**不写 `pppVersion`**。id/version 与插件 `meta` 必须逐字一致 |
 | `bilibili-source.js` | 插件产物：单文件、零 `import`/`require`。`export const meta` + `export default hg => ({home, catalog, media})`；分区表只留知识区（rid=36，label「知识」），实现列表 / 详情 / 免登录 720P MP4 播放 |
 | `package.json` | 四道门的入口：`npm test`（离线测试）、`npm run smoke`（真实冒烟）、`npm run e2e`（真实 Runtime 全链路）、`npm run validate`（清单 schema + meta 一致性） |
 | `.github/workflows/ci.yml` | CI：push/PR 跑 `node --test`（主门）；`smoke` 为独立可选 job，允许失败、不阻塞 |

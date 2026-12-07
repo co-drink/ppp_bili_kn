@@ -114,7 +114,7 @@ const isPluginError = (code) => (error) => {
 };
 
 test('meta 与工厂：只返回 home / catalog / media 三个能力对象', () => {
-  assert.equal(module_.meta.id, 'bilibili.kn');
+  assert.equal(module_.meta.id, 'kn.bilibili.vod');
   assert.equal(module_.meta.name, '哔哩哔哩·知识');
   assert.equal(module_.meta.version, '1.0.0');
   assert.equal(module_.meta.protocol, 1);
