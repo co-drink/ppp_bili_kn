@@ -494,7 +494,67 @@ export default hg => {
     return out;
   }
 
+  /* ───────── 能力：stats（规范 §5.15 可选；独立熔断桶） ───────── */
+
+  const STATS_RID = 36; // 知识分区（本源的定位）
+  const STATS_PAGE_SIZE = 50;
+  const STATS_MAX_PAGES = 3; // 预算：≤3 次上游请求（规范单次 stats ≤6）
+  const DAY_SEC = 24 * 60 * 60;
+
+  /**
+   * 源级统计：
+   * - **总量**：`newlist` 的 `page.count` 上游恒为 0（实测），拿不到 ⇒ `items: null`（不编）；
+   * - **日更**：知识分区按 `pubdate` 过滤最近 24h 的条数，最多翻 3 页；
+   *   翻到上限时仍全是 24h 内 ⇒ 只能算下界，标 `estimate`；
+   * - **预算**：≤3 个上游请求；失败原样上抛，由 Runtime 的 `stats` 独立桶处理。
+   */
+  async function getSourceStats(_params, ctx) {
+    const safeCtx = ctx || {};
+    const cutoff = Math.floor(Date.now() / 1000) - DAY_SEC;
+    let dailyNew = 0;
+    let truncated = false;
+
+    for (let pn = 1; pn <= STATS_MAX_PAGES; pn += 1) {
+      const data = await apiGet(
+        safeCtx,
+        '/x/web-interface/newlist',
+        { rid: String(STATS_RID), ps: String(STATS_PAGE_SIZE), pn: String(pn), platform: 'web' },
+        12000,
+        rankingHeaders({ rid: STATS_RID }),
+      );
+      const archives = data && Array.isArray(data.archives) ? data.archives : null;
+      if (!archives) {
+        throw new hg.PluginError('UPSTREAM_CHANGED', '哔哩哔哩 newlist 结构已变化');
+      }
+
+      let reachedOlder = false;
+      for (const entry of archives) {
+        const published = int(entry && entry.pubdate);
+        if (!published) continue;
+        if (published < cutoff) reachedOlder = true;
+        else dailyNew += 1;
+      }
+      if (reachedOlder || archives.length === 0) break;
+      if (pn === STATS_MAX_PAGES) truncated = true;
+    }
+
+    return {
+      asOf: new Date().toISOString(),
+      items: null,
+      episodes: null,
+      dailyNew,
+      dailyNewEpisodes: null,
+      confidence: { dailyNew: truncated ? 'estimate' : 'exact' },
+      scope: 'knowledge',
+      note:
+        `日更=知识分区最近 24h 发布的视频数（newlist 按 pubdate 过滤，最多 ${STATS_MAX_PAGES} 页` +
+        `${truncated ? '，本次翻到上限、为下界' : ''}）；总量上游不提供（page.count 恒 0），为 null`,
+    };
+  }
+
+  const stats = { get: getSourceStats };
+
   const media = { getDetail, resolvePlayback };
 
-  return { home, catalog, media };
+  return { home, catalog, media, stats };
 };

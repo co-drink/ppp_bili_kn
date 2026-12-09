@@ -125,3 +125,10 @@ npm run smoke                   # 附加：真实 view → playurl → Range 206
 ## License
 
 代码以 MIT 许可发布（如仓库根目录未附 LICENSE，以本条声明为准）。视频内容不适用此许可。
+
+## 源级统计（`stats`，规范 §5.15）
+
+- **日更**：知识分区（rid 36）最近 24h 发布的视频数，`newlist` 按 `pubdate` 过滤，最多翻 3 页（预算 ≤3 次上游请求）；
+  翻到上限仍全是 24h 内 ⇒ 只算**下界**，`confidence.dailyNew = estimate`；
+- **总量**：`newlist` 的 `page.count` 上游恒为 0（实测）⇒ `items: null`，不编；
+- 站点（`ppp_site`）通过 `ppp_src` 每日侧车 `stats/index.json` 消费，**不写进清单**（清单 `sha256` 会变，导入地址就失效）。
